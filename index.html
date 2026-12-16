@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>無限擬真泡泡紙 — 數位紓壓實驗室</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Noto Sans TC & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;800&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
+
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    body {
+      font-family: 'Noto Sans TC', 'Inter', system-ui, sans-serif;
+      overscroll-behavior: none;
+      touch-action: none; /* 防止手機滑動捏泡泡時觸發頁面捲動 */
+    }
+
+    /* 塑膠薄膜基底微紋理 */
+    .plastic-film-bg {
+      background-color: #dce4eb;
+      background-image:
+        radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.55) 0%, transparent 45%),
+        radial-gradient(circle at 80% 75%, rgba(255, 255, 255, 0.45) 0%, transparent 50%),
+        linear-gradient(135deg, rgba(255, 255, 255, 0.25) 0%, rgba(180, 195, 210, 0.25) 100%);
+    }
+
+    /* 氣泡狀態動畫 */
+    .bubble-group {
+      cursor: pointer;
+      transform-box: fill-box;
+      transform-origin: center;
+      transition: transform 0.08s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+    }
+
+    .bubble-group:hover:not(.popped) {
+      transform: scale(1.03);
+    }
+
+    .bubble-group:active:not(.popped) {
+      transform: scale(0.92);
+    }
+
+    /* 爆破瞬間的震動波紋動畫 */
+    @keyframes popRing {
+      0% {
+        transform: scale(0.6);
+        opacity: 0.95;
+        stroke-width: 4px;
+      }
+      100% {
+        transform: scale(1.45);
+        opacity: 0;
+        stroke-width: 0.5px;
+      }
+    }
+
+    .pop-ring-anim {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: popRing 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      pointer-events: none;
+    }
+
+    /* 螢幕微震動（大氣泡或連爆時） */
+    @keyframes microShake {
+      0%, 100% { transform: translate(0, 0); }
+      25% { transform: translate(-2px, 1px); }
+      50% { transform: translate(2px, -1px); }
+      75% { transform: translate(-1px, -1px); }
+    }
+
+    .shake-effect {
+      animation: microShake 0.14s ease-in-out;
+    }
+  </style>
+</head>
+<body class="plastic-film-bg min-h-screen w-screen overflow-hidden flex flex-col text-slate-700">
+
+  <!-- ==================== 頂部極簡懸浮狀態列 ==================== -->
+  <header class="relative z-20 w-full max-w-4xl mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pointer-events-none">
+    <div class="pointer-events-auto bg-white/80 backdrop-blur-md border border-white/90 shadow-lg shadow-slate-400/15 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      
+      <!-- 標題與已捏破計數 -->
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 to-blue-500 text-white flex items-center justify-center shadow-sm font-black text-lg">
+          🫧
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-black text-slate-800 tracking-tight leading-none">無限擬真泡泡紙</h1>
+          <p class="text-[11px] font-medium text-slate-500 mt-1">點擊或按住手指/滑鼠連續滑過！</p>
+        </div>
+      </div>
+
+      <!-- 計分與控制按鈕 -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <!-- 計數器 -->
+        <div class="bg-slate-100/90 border border-slate-200/80 px-3 py-1.5 rounded-xl flex items-baseline gap-1.5">
+          <span class="text-[11px] font-bold text-slate-500">已捏破</span>
+          <span id="pop-counter" class="text-base sm:text-lg font-black text-sky-600 font-mono">0</span>
+          <span class="text-[11px] font-bold text-slate-500">顆</span>
+        </div>
+
+        <!-- 尺寸切換 -->
+        <button id="size-btn" onclick="cycleBubbleSize()" title="切換氣泡大小" class="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 shadow-sm active:scale-95 transition">
+          尺寸: <span id="size-label" class="text-sky-600">標準</span>
+        </button>
+
+        <!-- 音效開關 -->
+        <button id="sound-btn" onclick="toggleSound()" aria-label="切換音效" class="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 flex items-center justify-center text-base shadow-sm active:scale-95 transition">
+          🔊
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== 主互動區：滿版純向量泡泡紙 SVG ==================== -->
+  <main id="canvas-wrapper" class="fixed inset-0 w-screen h-screen overflow-hidden">
+    <!-- 塑膠膜高光反光斜線（純裝飾） -->
+    <div class="pointer-events-none absolute inset-0 overflow-hidden z-10">
+      <div class="absolute -top-1/2 -left-1/4 w-[150%] h-40 bg-gradient-to-b from-transparent via-white/30 to-transparent -rotate-12"></div>
+    </div>
+
+    <!-- 動態生成泡泡紙的 SVG 容器（100% 滿版無邊距） -->
+    <svg id="bubble-svg" class="w-full h-full block" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <!-- 1. 未破氣泡：立體球面半透明漸層 -->
+        <radialGradient id="bubbleDomeGrad" cx="35%" cy="30%" r="68%" fx="30%" fy="25%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92" />
+          <stop offset="28%" stop-color="#f4f9fd" stop-opacity="0.65" />
+          <stop offset="72%" stop-color="#c8d6e3" stop-opacity="0.45" />
+          <stop offset="92%" stop-color="#98aec2" stop-opacity="0.68" />
+          <stop offset="100%" stop-color="#7c94ab" stop-opacity="0.78" />
+        </radialGradient>
+
+        <!-- 2. 未破氣泡：底部環境反射光（擬真關鍵） -->
+        <radialGradient id="bubbleRimBounce" cx="65%" cy="75%" r="55%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.55" />
+          <stop offset="60%" stop-color="#e2edf5" stop-opacity="0.1" />
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+        </radialGradient>
+
+        <!-- 3. 壓扁氣泡：扁平皺褶漸層 -->
+        <radialGradient id="bubbleFlatGrad" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#b6c5d4" stop-opacity="0.35" />
+          <stop offset="70%" stop-color="#cbd7e3" stop-opacity="0.25" />
+          <stop offset="100%" stop-color="#94a7ba" stop-opacity="0.45" />
+        </radialGradient>
+
+        <!-- 4. 氣泡立體投影濾鏡 -->
+        <filter id="bubbleDropShadow" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="1.5" dy="3" stdDeviation="2.2" flood-color="#52687d" flood-opacity="0.35" />
+        </filter>
+      </defs>
+
+      <!-- 泡泡群組掛載點 -->
+      <g id="bubbles-layer"></g>
+      <!-- 爆破瞬間特效掛載點 -->
+      <g id="effects-layer"></g>
+    </svg>
+  </main>
+
+  <!-- ==================== 底部懸浮快捷操作列 ==================== -->
+  <footer class="relative z-20 w-full max-w-4xl mx-auto px-4 pb-4 pointer-events-none flex justify-center">
+    <div class="pointer-events-auto inline-flex items-center gap-2 sm:gap-3 bg-white/85 backdrop-blur-md border border-white px-3 py-2 rounded-2xl shadow-lg shadow-slate-500/15">
+      <button onclick="resetSheet(true)" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 active:scale-95 text-white text-xs sm:text-sm font-black shadow-sm transition">
+        <span>✨</span>
+        <span>換一張全新泡泡紙</span>
+      </button>
+
+      <button onclick="popAllRemaining()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-xs sm:text-sm font-black shadow-sm transition">
+        <span>💥</span>
+        <span>一鍵全爆</span>
+      </button>
+
+      <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-600 cursor-pointer">
+        <input id="auto-refill-toggle" type="checkbox" checked class="accent-sky-500 w-3.5 h-3.5 rounded" />
+        <span>全破自動換新</span>
+      </label>
+    </div>
+  </footer>
+
+  <script>
+    /* ==========================================================================
+       1. Web Audio API 擬真氣泡爆破聲合成器（零外部音檔依賴）
+       原理：結合「短促高壓空氣脈衝（低頻正弦波快速下墜）」＋「塑膠薄膜撕裂噪聲（帶通濾波白噪音）」
+       ========================================================================== */
+    class BubbleSoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.enabled = true;
+        this.noiseBuffer = null;
+      }
+
+      init() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioCtx();
+          this.createNoiseBuffer();
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+
+      // 預先建立 0.2 秒的白噪音緩衝區，供塑膠爆裂聲使用
+      createNoiseBuffer() {
+        const bufferSize = this.ctx.sampleRate * 0.2;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        this.noiseBuffer = buffer;
+      }
+
+      // 播放單顆氣泡爆破聲（每次音調與力度微幅隨機化，聽起來更像真實泡泡紙）
+      playPop(pitchScale = 1.0) {
+        if (!this.enabled) return;
+        try {
+          this.init();
+          const now = this.ctx.currentTime;
+
+          // 隨機微調音高，避免機械重複感
+          const randPitch = (0.88 + Math.random() * 0.28) * pitchScale;
+
+          // --- 聲部 A：空氣衝破薄膜的「波！」共鳴（Pitch Drop Oscillator） ---
+          const osc = this.ctx.createOscillator();
+          const oscGain = this.ctx.createGain();
+          osc.type = 'sine';
+
+          const startFreq = 420 * randPitch;
+          const endFreq = 85 * randPitch;
+          osc.frequency.setValueAtTime(startFreq, now);
+          osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.055);
+
+          oscGain.gain.setValueAtTime(0.001, now);
+          oscGain.gain.linearRampToValueAtTime(0.55, now + 0.004);
+          oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+
+          osc.connect(oscGain);
+          oscGain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.07);
+
+          // --- 聲部 B：塑膠薄膜破裂的清脆「啪！」高頻瞬態（Filtered Noise） ---
+          if (this.noiseBuffer) {
+            const noise = this.ctx.createBufferSource();
+            noise.buffer = this.noiseBuffer;
+
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'bandpass';
+            filter.frequency.setValueAtTime(1800 * randPitch, now);
+            filter.Q.setValueAtTime(1.8, now);
+
+            const noiseGain = this.ctx.createGain();
+            noiseGain.gain.setValueAtTime(0.65, now);
+            noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+
+            noise.connect(filter);
+            filter.connect(noiseGain);
+            noiseGain.connect(this.ctx.destination);
+
+            noise.start(now);
+            noise.stop(now + 0.045);
+          }
+        } catch (err) {
+          // 忽略瀏覽器尚未互動前的自動播放限制錯誤
+        }
+      }
+
+      // 換新泡泡紙的塑膠抖動音效
+      playRefresh() {
+        if (!this.enabled) return;
+        try {
+          this.init();
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(220, now);
+          osc.frequency.exponentialRampToValueAtTime(520, now + 0.14);
+
+          gain.gain.setValueAtTime(0.18, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.17);
+        } catch (_) {}
+      }
+    }
+
+    const soundEngine = new BubbleSoundEngine();
+
+    /* ==========================================================================
+       2. 泡泡紙狀態與網格生成系統
+       ========================================================================== */
+    const SIZE_MODES = [
+      { name: '標準', radius: 24, gap: 6, pitch: 1.0 },
+      { name: '大顆', radius: 34, gap: 8, pitch: 0.78 },
+      { name: '迷你', radius: 17, gap: 5, pitch: 1.28 }
+    ];
+
+    let currentSizeIndex = 0;
+    let totalPopped = 0;
+    let bubblesData = []; // 儲存每顆氣泡的狀態與 DOM 參考
+    let isPointerDown = false;
+    let isAutoPoppingAll = false;
+
+    const svgEl = document.getElementById('bubble-svg');
+    const bubblesLayer = document.getElementById('bubbles-layer');
+    const effectsLayer = document.getElementById('effects-layer');
+    const counterEl = document.getElementById('pop-counter');
+
+    // 初始化或重新計算滿版蜂巢交錯泡泡陣列（完整鋪滿螢幕邊緣）
+    function buildBubbleSheet() {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+
+      svgEl.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      bubblesLayer.innerHTML = '';
+      effectsLayer.innerHTML = '';
+      bubblesData = [];
+
+      const mode = SIZE_MODES[currentSizeIndex];
+      const r = mode.radius;
+      const spacingX = r * 2 + mode.gap;
+      const spacingY = (r * 2 + mode.gap) * 0.88; // 六角蜂巢緊密排列係數
+
+      // 多加幾排與幾列，讓泡泡延伸到螢幕四個邊緣，呈現整捲裁切的真實感
+      const cols = Math.ceil(width / spacingX) + 2;
+      const rows = Math.ceil(height / spacingY) + 2;
+
+      const offsetX = -r * 0.5;
+      const offsetY = -r * 0.5;
+
+      let idCounter = 0;
+
+      for (let row = 0; row < rows; row++) {
+        const isOddRow = row % 2 === 1;
+        const rowShiftX = isOddRow ? spacingX * 0.5 : 0;
+
+        for (let col = 0; col < cols; col++) {
+          const cx = offsetX + col * spacingX + rowShiftX;
+          const cy = offsetY + row * spacingY;
+          const id = idCounter++;
+
+          // 隨機微調高光角度，讓每顆氣泡光澤自然不同
+          const highlightAngle = -35 + (Math.random() * 20 - 10);
+
+          const group = createBubbleSVGElement(id, cx, cy, r, highlightAngle);
+          bubblesLayer.appendChild(group);
+
+          bubblesData.push({
+            id,
+            cx,
+            cy,
+            r,
+            popped: false,
+            el: group
+          });
+        }
+      }
+    }
+
+    // 建立單顆高擬真向量氣泡 DOM
+    function createBubbleSVGElement(id, cx, cy, r, highlightAngle) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const g = document.createElementNS(ns, 'g');
+      g.setAttribute('class', 'bubble-group');
+      g.setAttribute('data-id', id);
+
+      // 1. 氣泡底座邊緣壓痕圈（塑膠熱壓封口）
+      const baseRing = document.createElementNS(ns, 'circle');
+      baseRing.setAttribute('cx', cx);
+      baseRing.setAttribute('cy', cy);
+      baseRing.setAttribute('r', r + 1.2);
+      baseRing.setAttribute('fill', 'none');
+      baseRing.setAttribute('stroke', '#9bb0c4');
+      baseRing.setAttribute('stroke-width', '1');
+      baseRing.setAttribute('stroke-opacity', '0.55');
+      g.appendChild(baseRing);
+
+      // 2. 鼓起的空氣半球主體
+      const dome = document.createElementNS(ns, 'circle');
+      dome.setAttribute('class', 'bubble-dome');
+      dome.setAttribute('cx', cx);
+      dome.setAttribute('cy', cy);
+      dome.setAttribute('r', r);
+      dome.setAttribute('fill', 'url(#bubbleDomeGrad)');
+      dome.setAttribute('filter', 'url(#bubbleDropShadow)');
+      g.appendChild(dome);
+
+      // 3. 底部環境反射光層
+      const bounce = document.createElementNS(ns, 'circle');
+      bounce.setAttribute('class', 'bubble-bounce');
+      bounce.setAttribute('cx', cx);
+      bounce.setAttribute('cy', cy);
+      bounce.setAttribute('r', r * 0.96);
+      bounce.setAttribute('fill', 'url(#bubbleRimBounce)');
+      g.appendChild(bounce);
+
+      // 4. 擬真月牙形主高光（Specular Highlight）
+      const specGroup = document.createElementNS(ns, 'g');
+      specGroup.setAttribute('class', 'bubble-highlight');
+      specGroup.setAttribute('transform', `translate(${cx}, ${cy}) rotate(${highlightAngle})`);
+
+      const mainHighlight = document.createElementNS(ns, 'ellipse');
+      mainHighlight.setAttribute('cx', -r * 0.34);
+      mainHighlight.setAttribute('cy', -r * 0.34);
+      mainHighlight.setAttribute('rx', r * 0.28);
+      mainHighlight.setAttribute('ry', r * 0.14);
+      mainHighlight.setAttribute('fill', '#ffffff');
+      mainHighlight.setAttribute('fill-opacity', '0.88');
+      specGroup.appendChild(mainHighlight);
+
+      // 次高光小圓點
+      const dotHighlight = document.createElementNS(ns, 'circle');
+      dotHighlight.setAttribute('cx', -r * 0.56);
+      dotHighlight.setAttribute('cy', -r * 0.08);
+      dotHighlight.setAttribute('r', r * 0.07);
+      dotHighlight.setAttribute('fill', '#ffffff');
+      dotHighlight.setAttribute('fill-opacity', '0.75');
+      specGroup.appendChild(dotHighlight);
+
+      g.appendChild(specGroup);
+
+      // 5. 壓扁後的皺褶紋路群組（預設隱藏，爆破後顯示）
+      const wrinkleGroup = document.createElementNS(ns, 'g');
+      wrinkleGroup.setAttribute('class', 'bubble-wrinkles');
+      wrinkleGroup.setAttribute('visibility', 'hidden');
+
+      // 隨機生成 3 條不規則塑膠摺痕
+      for (let i = 0; i < 3; i++) {
+        const angle = (i * 115 + Math.random() * 40) * (Math.PI / 180);
+        const len1 = r * (0.25 + Math.random() * 0.35);
+        const len2 = r * (0.3 + Math.random() * 0.45);
+        const x1 = cx + Math.cos(angle) * len1;
+        const y1 = cy + Math.sin(angle) * len1;
+        const x2 = cx - Math.cos(angle + 0.4) * len2;
+        const y2 = cy - Math.sin(angle + 0.4) * len2;
+
+        const crease = document.createElementNS(ns, 'path');
+        crease.setAttribute('d', `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`);
+        crease.setAttribute('stroke', '#8ca0b5');
+        crease.setAttribute('stroke-width', '1.2');
+        crease.setAttribute('stroke-linecap', 'round');
+        crease.setAttribute('fill', 'none');
+        crease.setAttribute('opacity', '0.6');
+        wrinkleGroup.appendChild(crease);
+      }
+      g.appendChild(wrinkleGroup);
+
+      return g;
+    }
+
+    /* ==========================================================================
+       3. 捏爆氣泡邏輯與視覺／震動回饋
+       ========================================================================== */
+    function popBubble(bubble, silent = false) {
+      if (!bubble || bubble.popped) return;
+      bubble.popped = true;
+
+      const g = bubble.el;
+      g.classList.add('popped');
+
+      // 切換為扁平狀態
+      const dome = g.querySelector('.bubble-dome');
+      const bounce = g.querySelector('.bubble-bounce');
+      const highlight = g.querySelector('.bubble-highlight');
+      const wrinkles = g.querySelector('.bubble-wrinkles');
+
+      dome.setAttribute('fill', 'url(#bubbleFlatGrad)');
+      dome.removeAttribute('filter'); // 移除立體陰影，貼平表面
+      bounce.setAttribute('visibility', 'hidden');
+      highlight.setAttribute('visibility', 'hidden');
+      wrinkles.setAttribute('visibility', 'visible');
+
+      // 播放爆破波紋圈特效
+      spawnPopRing(bubble.cx, bubble.cy, bubble.r);
+
+      // 播放擬真爆破聲
+      if (!silent) {
+        soundEngine.playPop(SIZE_MODES[currentSizeIndex].pitch);
+      }
+
+      // 手機端觸覺震動回饋（支援 Vibration API 的裝置）
+      if (navigator.vibrate) {
+        navigator.vibrate(14);
+      }
+
+      // 更新計數器
+      totalPopped++;
+      counterEl.textContent = totalPopped;
+
+      // 檢查是否整張泡泡紙都捏完了
+      checkAllPopped();
+    }
+
+    // 產生爆破瞬間的白色衝擊波紋
+    function spawnPopRing(cx, cy, r) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const ring = document.createElementNS(ns, 'circle');
+      ring.setAttribute('cx', cx);
+      ring.setAttribute('cy', cy);
+      ring.setAttribute('r', r * 0.85);
+      ring.setAttribute('fill', 'none');
+      ring.setAttribute('stroke', '#ffffff');
+      ring.setAttribute('class', 'pop-ring-anim');
+
+      effectsLayer.appendChild(ring);
+      setTimeout(() => {
+        if (ring.parentNode) ring.parentNode.removeChild(ring);
+      }, 350);
+    }
+
+    function checkAllPopped() {
+      const autoRefill = document.getElementById('auto-refill-toggle').checked;
+      if (!autoRefill) return;
+
+      const remaining = bubblesData.some(b => !b.popped);
+      if (!remaining) {
+        setTimeout(() => {
+          resetSheet(true);
+        }, 420);
+      }
+    }
+
+    /* ==========================================================================
+       4. 滑鼠與觸控「滑動連爆」手勢處理（Pointer Events）
+       ========================================================================== */
+    function findBubbleFromEvent(e) {
+      // 透過座標反查所在氣泡（支援手指快速滑過多顆氣泡不漏接）
+      const target = document.elementFromPoint(e.clientX, e.clientY);
+      if (!target) return null;
+      const group = target.closest('.bubble-group');
+      if (!group) return null;
+      const id = Number(group.getAttribute('data-id'));
+      return bubblesData[id] || null;
+    }
+
+    svgEl.addEventListener('pointerdown', (e) => {
+      isPointerDown = true;
+      const bubble = findBubbleFromEvent(e);
+      if (bubble) popBubble(bubble);
+    });
+
+    svgEl.addEventListener('pointermove', (e) => {
+      if (!isPointerDown) return;
+      const bubble = findBubbleFromEvent(e);
+      if (bubble) popBubble(bubble);
+    });
+
+    window.addEventListener('pointerup', () => {
+      isPointerDown = false;
+    });
+
+    window.addEventListener('pointercancel', () => {
+      isPointerDown = false;
+    });
+
+    /* ==========================================================================
+       5. 底部工具列功能：換新、一鍵全爆、尺寸切換、靜音
+       ========================================================================== */
+    function resetSheet(playSound = false) {
+      isAutoPoppingAll = false;
+      if (playSound) soundEngine.playRefresh();
+      buildBubbleSheet();
+    }
+
+    // 爽感滿分的「骨牌波浪式」一鍵全爆
+    function popAllRemaining() {
+      if (isAutoPoppingAll) return;
+      const unpopped = bubblesData.filter(b => !b.popped);
+      if (unpopped.length === 0) {
+        resetSheet(true);
+        return;
+      }
+
+      isAutoPoppingAll = true;
+      const wrapper = document.getElementById('canvas-wrapper');
+      wrapper.classList.add('shake-effect');
+      setTimeout(() => wrapper.classList.remove('shake-effect'), 200);
+
+      // 依從左上到右下的順序交錯引爆
+      unpopped.forEach((bubble, idx) => {
+        const delay = Math.min(idx * 10, 650);
+        setTimeout(() => {
+          // 避免音效同時疊加過大聲，每 2 顆播放一次爆破聲
+          popBubble(bubble, idx % 2 !== 0);
+          if (idx === unpopped.length - 1) {
+            isAutoPoppingAll = false;
+          }
+        }, delay);
+      });
+    }
+
+    function cycleBubbleSize() {
+      currentSizeIndex = (currentSizeIndex + 1) % SIZE_MODES.length;
+      document.getElementById('size-label').textContent = SIZE_MODES[currentSizeIndex].name;
+      resetSheet(true);
+    }
+
+    function toggleSound() {
+      soundEngine.enabled = !soundEngine.enabled;
+      document.getElementById('sound-btn').textContent = soundEngine.enabled ? '🔊' : '🔇';
+    }
+
+    // 視窗大小改變時自動重新鋪滿泡泡紙
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        buildBubbleSheet();
+      }, 180);
+    });
+
+    // 頁面載入完成後初始化
+    window.addEventListener('DOMContentLoaded', () => {
+      buildBubbleSheet();
+    });
+  </script>
+</body>
+</html>
